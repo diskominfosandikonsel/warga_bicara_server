@@ -1695,4 +1695,197 @@ router.post('/kepuasan_pengguna', async (req, res) => {
 });
 
 
+router.post('/report_sla', async (req, res) => {
+  try {
+    const postColl = await getCollection('post');
+    const postHandleColl = await getCollection('post_handle');
+    const unitKerjaColl = await getCollection('unit_kerja');
+    const menuKlpColl = await getCollection('menu_klp');
+
+    const { start_date, end_date } = req.body || {};
+    const user_role_id = req.user?.auth?.authorization;
+
+    let roleData = null;
+    if (user_role_id) {
+      roleData = await menuKlpColl.findOne({ id: user_role_id });
+    }
+    const isAdminOPD = roleData && roleData.uraian === "Admin OPD";
+
+    let user_unit_kerja = null;
+    if (isAdminOPD) {
+      user_unit_kerja = req.user?.auth?.master_unit_kerja_id;
+    }
+
+    const postFilter = {};
+    if (start_date && end_date) {
+      postFilter.created_at = {
+        $gte: new Date(start_date),
+        $lte: new Date(end_date + "T23:59:59")
+      };
+    }
+
+    const posts = await postColl.find(postFilter).toArray();
+    const postHandles = await postHandleColl.find({}).toArray();
+    const unitKerjas = await unitKerjaColl.find({}).toArray();
+
+    const handleMap = {};
+    postHandles.forEach(ph => {
+      if (!handleMap[ph.post_id]) handleMap[ph.post_id] = [];
+      handleMap[ph.post_id].push(ph);
+    });
+
+    const ukMap = {};
+    unitKerjas.forEach(uk => {
+      ukMap[uk.id] = uk.unit_kerja || uk.nama || uk.uraian || uk.id;
+    });
+
+    let totalPosts = 0;
+    let totalVerifikasiHours = 0;
+    let countVerifikasi = 0;
+
+    let totalPenyelesaianDays = 0;
+    let countPenyelesaian = 0;
+
+    let totalOnTime = 0;
+    let totalOverdue = 0;
+
+    const opdStatsMap = {};
+    const overdueList = [];
+
+    posts.forEach(p => {
+      const handles = handleMap[p.id] || [];
+      const firstHandle = handles.length > 0 ? handles[0] : null;
+
+      if (isAdminOPD && user_unit_kerja) {
+        if (!firstHandle || firstHandle.master_unit_kerja_id !== user_unit_kerja) {
+          return;
+        }
+      }
+
+      totalPosts++;
+      const createdAt = new Date(p.created_at);
+
+      let verifikasiHours = null;
+      if (firstHandle && firstHandle.created_at) {
+        const handleTime = new Date(firstHandle.created_at);
+        verifikasiHours = (handleTime - createdAt) / (1000 * 60 * 60);
+        if (verifikasiHours >= 0) {
+          totalVerifikasiHours += verifikasiHours;
+          countVerifikasi++;
+        }
+      }
+
+      let selesaiDate = null;
+      if (Number(p.status) === 6) {
+        selesaiDate = p.updated_at ? new Date(p.updated_at) : (p.created_at ? new Date(p.created_at) : new Date());
+      }
+
+      let penyelesaianDays = null;
+      if (selesaiDate) {
+        const startTime = firstHandle ? new Date(firstHandle.created_at) : createdAt;
+        penyelesaianDays = (selesaiDate - startTime) / (1000 * 60 * 60 * 24);
+        if (penyelesaianDays >= 0) {
+          totalPenyelesaianDays += penyelesaianDays;
+          countPenyelesaian++;
+        }
+      }
+
+      // SOP SLA Compliance Check: Total SLA <= 7 Days
+      const totalAgeDays = ((selesaiDate || new Date()) - createdAt) / (1000 * 60 * 60 * 24);
+      const isOnTime = totalAgeDays <= 7;
+
+      if (isOnTime) {
+        totalOnTime++;
+      } else {
+        totalOverdue++;
+        overdueList.push({
+          id: p.id,
+          title: p.title,
+          created_at: p.created_at,
+          opd_nama: firstHandle ? (ukMap[firstHandle.master_unit_kerja_id] || firstHandle.master_unit_kerja_id) : 'Belum Didelegasikan',
+          durasi_hari: parseFloat(totalAgeDays.toFixed(1)),
+          status: p.status
+        });
+      }
+
+      if (firstHandle) {
+        const ukId = firstHandle.master_unit_kerja_id;
+        const ukName = ukMap[ukId] || ukId;
+        if (!opdStatsMap[ukId]) {
+          opdStatsMap[ukId] = {
+            unit_kerja_id: ukId,
+            unit_kerja_name: ukName,
+            total_laporan: 0,
+            total_selesai: 0,
+            total_on_time: 0,
+            total_overdue: 0,
+            sum_verifikasi_hours: 0,
+            count_verifikasi: 0,
+            sum_penyelesaian_days: 0,
+            count_penyelesaian: 0
+          };
+        }
+        const opdObj = opdStatsMap[ukId];
+        opdObj.total_laporan++;
+        if (Number(p.status) === 6) opdObj.total_selesai++;
+        if (isOnTime) opdObj.total_on_time++;
+        else opdObj.total_overdue++;
+
+        if (verifikasiHours !== null && verifikasiHours >= 0) {
+          opdObj.sum_verifikasi_hours += verifikasiHours;
+          opdObj.count_verifikasi++;
+        }
+        if (penyelesaianDays !== null && penyelesaianDays >= 0) {
+          opdObj.sum_penyelesaian_days += penyelesaianDays;
+          opdObj.count_penyelesaian++;
+        }
+      }
+    });
+
+    const listOpd = Object.values(opdStatsMap).map((opd) => {
+      const compliancePct = opd.total_laporan > 0 ? Math.round((opd.total_on_time / opd.total_laporan) * 100) : 100;
+      let badgeStatus = "Sangat Baik";
+      if (compliancePct < 75) badgeStatus = "Overdue / Perlu Evaluasi";
+      else if (compliancePct < 90) badgeStatus = "Cukup";
+
+      return {
+        unit_kerja_id: opd.unit_kerja_id,
+        unit_kerja_name: opd.unit_kerja_name,
+        total_laporan: opd.total_laporan,
+        total_selesai: opd.total_selesai,
+        total_on_time: opd.total_on_time,
+        total_overdue: opd.total_overdue,
+        avg_verifikasi_hours: opd.count_verifikasi > 0 ? parseFloat((opd.sum_verifikasi_hours / opd.count_verifikasi).toFixed(1)) : 0,
+        avg_penyelesaian_days: opd.count_penyelesaian > 0 ? parseFloat((opd.sum_penyelesaian_days / opd.count_penyelesaian).toFixed(1)) : 0,
+        compliance_pct: compliancePct,
+        badge_status: badgeStatus
+      };
+    });
+
+    const complianceRate = totalPosts > 0 ? Math.round((totalOnTime / totalPosts) * 100) : 100;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        avg_verifikasi_hours: countVerifikasi > 0 ? parseFloat((totalVerifikasiHours / countVerifikasi).toFixed(1)) : 0,
+        avg_penyelesaian_days: countPenyelesaian > 0 ? parseFloat((totalPenyelesaianDays / countPenyelesaian).toFixed(1)) : 0,
+        compliance_rate: complianceRate,
+        total_posts: totalPosts,
+        total_on_time: totalOnTime,
+        total_overdue: totalOverdue,
+        kinerja_opd: listOpd,
+        overdue_list: overdueList
+      }
+    });
+  } catch (error) {
+    console.error("Error in report_sla endpoint:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Gagal mengambil data report SLA",
+      error: error.message
+    });
+  }
+});
+
+
 module.exports = router
