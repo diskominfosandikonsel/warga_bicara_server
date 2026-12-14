@@ -123,6 +123,13 @@ router.post(
   upload.array('lampiran', 5),
   async (req, res) => {
     try {
+      console.log('📥 [LOGBOOK /create] Request masuk:', {
+        nip: req.user?.profile?.nip,
+        nama: req.user?.profile?.nama,
+        kanal: req.body?.kanal_komunikasi,
+        kategori_pihak: req.body?.kategori_pihak,
+        files_count: Array.isArray(req.files) ? req.files.length : 0,
+      });
       const waktuKejadianRaw = req.body?.waktu_kejadian;
       const kanalKomunikasi = String(req.body?.kanal_komunikasi || '').trim();
       const kategoriPihak = String(req.body?.kategori_pihak || '').trim();
@@ -192,6 +199,13 @@ router.post(
 
       const col = await getCollection('lb_logbook');
       await col.insertOne(doc);
+      console.log('✅ [LOGBOOK /create] Tersimpan:', {
+        id: doc.id,
+        kode_logbook: kodeLogbook,
+        nip: profile.nip,
+        sla_safe_harbor: slaSafeHarbor,
+        lampiran: lampiran.map((f) => f.original_name),
+      });
 
       await writeAudit({
         user_id: req.user?.id || null,
@@ -216,6 +230,7 @@ router.post(
         data: doc,
       });
     } catch (err) {
+      console.error('❌ [LOGBOOK /create] Error:', err.message);
       return res.status(500).json({ message: 'Gagal menyimpan laporan Logbook', error: err.message });
     }
   }
