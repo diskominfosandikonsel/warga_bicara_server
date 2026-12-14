@@ -54,6 +54,12 @@ function requireLogbookRole(...allowedRoles) {
       const roles = getUserRoles(req);
       const hasAccess = roles.some((r) => allowedRoles.includes(r));
       if (!hasAccess) {
+        console.warn('[logbookMiddleware] 403 akses ditolak:', {
+          path: req.originalUrl,
+          nip: req.user?.profile?.nip,
+          roles,
+          required: allowedRoles,
+        });
         return res.status(403).json({
           message: 'Anda tidak memiliki hak akses untuk tindakan ini.',
         });

@@ -42,6 +42,21 @@ const upload = multer({
   },
 });
 
+function handleUpload(req, res, next) {
+  upload.array('lampiran', 5)(req, res, (err) => {
+    if (err) {
+      console.error('❌ [LOGBOOK Upload Error]:', {
+        path: req.originalUrl,
+        nip: req.user?.profile?.nip,
+        code: err.code,
+        message: err.message,
+      });
+      return res.status(400).json({ message: err.message || 'Gagal mengunggah file lampiran.' });
+    }
+    return next();
+  });
+}
+
 function getUserRoles(req) {
   const auth = req.user?.auth || {};
   if (Array.isArray(auth.kode_roles) && auth.kode_roles.length > 0) {
@@ -120,7 +135,7 @@ function mapUploadedFiles(files) {
 router.post(
   '/create',
   requireLogbookRole('LB_PELAPOR'),
-  upload.array('lampiran', 5),
+  handleUpload,
   async (req, res) => {
     try {
       console.log('📥 [LOGBOOK /create] Request masuk:', {
@@ -335,7 +350,7 @@ router.post(
 router.post(
   '/addClarification',
   requireLogbookRole('LB_PELAPOR'),
-  upload.array('lampiran', 5),
+  handleUpload,
   async (req, res) => {
     try {
       const id = String(req.body?.id || '').trim();
