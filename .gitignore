@@ -148,5 +148,6 @@ dummy_json/
 dummy_json/**
 firebase-service-account.json
 uploads_logbook/
+uploads/
 
 
