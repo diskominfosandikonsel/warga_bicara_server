@@ -902,4 +902,111 @@ router.post(
   }
 );
 
+router.post(
+  '/dashboardStats',
+  requireLogbookRole('LB_UKI', 'LB_KEPALA_UKPBJ', 'LB_INSPEKTORAT'),
+  async (req, res) => {
+    try {
+      const superAdminFlag = await isSuperAdmin(req);
+      const baseQuery = getRoleQueryFilter(req, superAdminFlag);
+      const query = { ...baseQuery };
+
+      const month = Number(req.body?.month);
+      const year = Number(req.body?.year);
+      if (year > 2000 && month >= 1 && month <= 12) {
+        const start = new Date(year, month - 1, 1);
+        const end = new Date(year, month, 1);
+        query.timestamp_lapor = { $gte: start, $lt: end };
+      } else if (year > 2000) {
+        const start = new Date(year, 0, 1);
+        const end = new Date(year + 1, 0, 1);
+        query.timestamp_lapor = { $gte: start, $lt: end };
+      }
+
+      const col = await getCollection('lb_logbook');
+      const rows = await col.find(query).sort({ timestamp_lapor: -1 }).toArray();
+
+      const nowMs = Date.now();
+      const statusCounts = {};
+      const risikoCounts = { RENDAH: 0, SEDANG: 0, TINGGI: 0, BELUM_DINILAI: 0 };
+      const kanalCounts = {};
+      const jenisCounts = {};
+      let safeHarbor = 0;
+      let slaTerlambatProses = 0;
+
+      const register = rows.map((r) => {
+        statusCounts[r.status] = (statusCounts[r.status] || 0) + 1;
+        if (r.risiko && risikoCounts[r.risiko] !== undefined) {
+          risikoCounts[r.risiko] += 1;
+        } else {
+          risikoCounts.BELUM_DINILAI += 1;
+        }
+        if (r.kanal_komunikasi) {
+          kanalCounts[r.kanal_komunikasi] = (kanalCounts[r.kanal_komunikasi] || 0) + 1;
+        }
+        for (const j of r.jenis_permintaan || []) {
+          jenisCounts[j] = (jenisCounts[j] || 0) + 1;
+        }
+        if (r.sla_safe_harbor) safeHarbor += 1;
+
+        const ageHours = r.timestamp_lapor
+          ? (nowMs - new Date(r.timestamp_lapor).getTime()) / (60 * 60 * 1000)
+          : 0;
+        const isSlaTerlambat =
+          (r.status === 'DIAJUKAN' && ageHours > 48) ||
+          (r.status === 'DITERUSKAN_KEPALA' && ageHours > 72);
+        if (isSlaTerlambat) slaTerlambatProses += 1;
+
+        return {
+          ...r,
+          sla_terlambat_proses: isSlaTerlambat,
+        };
+      });
+
+      return res.json({
+        kpi: {
+          total: rows.length,
+          safe_harbor: safeHarbor,
+          late_lapor: rows.length - safeHarbor,
+          diajukan: statusCounts.DIAJUKAN || 0,
+          perlu_klarifikasi: statusCounts.PERLU_KLARIFIKASI || 0,
+          diverifikasi: statusCounts.DIVERIFIKASI || 0,
+          diteruskan_kepala: statusCounts.DITERUSKAN_KEPALA || 0,
+          diteruskan_upg: statusCounts.DITERUSKAN_UPG || 0,
+          diterima_upg: statusCounts.DITERIMA_UPG || 0,
+          selesai: statusCounts.SELESAI || 0,
+          sla_terlambat_proses: slaTerlambatProses,
+        },
+        by_status: Object.entries(statusCounts).map(([name, count]) => ({ name, count })),
+        by_risiko: Object.entries(risikoCounts).map(([name, count]) => ({ name, count })),
+        by_kanal: Object.entries(kanalCounts).map(([name, count]) => ({ name, count })),
+        by_jenis: Object.entries(jenisCounts).map(([name, count]) => ({ name, count })),
+        register,
+      });
+    } catch (err) {
+      return res.status(500).json({ message: 'Gagal memuat statistik Dashboard Logbook', error: err.message });
+    }
+  }
+);
+
+router.post(
+  '/auditLogs',
+  requireLogbookRole('LB_INSPEKTORAT'),
+  async (req, res) => {
+    try {
+      const resource = String(req.body?.resource || '').trim();
+      const query = resource ? { resource } : {};
+      const auditCol = await getCollection('lb_audit_log');
+      const rows = await auditCol
+        .find(query)
+        .sort({ created_at: -1 })
+        .limit(100)
+        .toArray();
+      return res.json({ data: rows });
+    } catch (err) {
+      return res.status(500).json({ message: 'Gagal memuat log audit', error: err.message });
+    }
+  }
+);
+
 module.exports = router;
