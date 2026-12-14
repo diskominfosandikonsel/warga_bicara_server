@@ -4,6 +4,7 @@ const volleyball = require('volleyball');
 const cors = require('cors');
 var path = require("path");
 const middleware = require('./auth/middleware');
+const { blockNonSuperAdminEgov } = require('./auth/logbookMiddleware');
 const crypto = require('crypto')
 const { connectRedis } = require('./library/redist/redist');
 
@@ -158,7 +159,7 @@ async function startSecretLoop() {
   app.use('/api/v1/authAdmin', authAdmin)                                                  //AUTH ADMIN 
 
   const registration = require('./auth/admin/registration')
-  app.use('/api/v1/authAdmin/registration', middleware.isLoggedIn, registration)           //REGIS ADMIN
+  app.use('/api/v1/authAdmin/registration', middleware.isLoggedIn, blockNonSuperAdminEgov, registration)           //REGIS ADMIN
 
   const profile_admin = require('./api/profile/profile_admin')
   app.use('/api/v1/admin_profile', middleware.isLoggedIn, profile_admin)                   //REGIS ADMIN
@@ -171,6 +172,12 @@ async function startSecretLoop() {
 
   const klp_users = require('./api/kelompok_user/klp_users')
   app.use('/api/v1/klp_users', middleware.isLoggedIn, middleware.sideMenuMidleware, klp_users);
+
+  const akses_asn = require('./api/logbook/akses_asn')
+  app.use('/api/v1/akses_asn', middleware.isLoggedIn, middleware.sideMenuMidleware, akses_asn);
+
+  const logbook_api = require('./api/logbook/logbook')
+  app.use('/api/v1/logbook', middleware.isLoggedIn, logbook_api);
 
   const master_prov = require('./api/master/master_prov')
   app.use('/api/v1/master_prov', middleware.isLoggedIn, master_prov)
@@ -221,7 +228,7 @@ async function startSecretLoop() {
  
 
   const postingan_laporan_website = require('./api/postingan_laporan/postingan_laporan_website')
-  app.use('/api/v1/postingan_laporan_website', middleware.isLoggedIn, postingan_laporan_website)
+  app.use('/api/v1/postingan_laporan_website', middleware.isLoggedIn, blockNonSuperAdminEgov, postingan_laporan_website)
 
   const dashboard_web = require('./api/dashboard/dashboard_web')
   app.use('/api/v1/dashboard_web', middleware.isLoggedIn, dashboard_web)

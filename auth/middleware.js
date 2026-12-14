@@ -113,6 +113,14 @@ async function checkTokenSeetUser(req, res, next) {
       return res.status(403).json({ message: 'Token Anda diblacklist' });
     }
 
+    // Cek apakah user dinonaktifkan sementara
+    if (user?.id) {
+      const isUserBlocked = await redisClient.exists(`blacklist-user:${user.id}`);
+      if (isUserBlocked === 1) {
+        return res.status(403).json({ message: 'Akun Anda sedang dinonaktifkan.' });
+      }
+    }
+
     // (Opsional) Cek whitelist
     // const isWhitelisted = await redisClient.exists(`whitelist:${token}`);
     // if (isWhitelisted !== 1) {
@@ -141,20 +149,35 @@ function isLoggedIn(req, res, next){
 }
 
 async function sideMenuMidleware(req, res, next){
-  const klpId = req.user?.auth?.authorization;
-  const klpIdStr = String(klpId ?? '');
-  if (!klpIdStr) {
+  const auth = req.user?.auth || {};
+  const klpIds = Array.isArray(auth.authorizations) && auth.authorizations.length > 0
+    ? auth.authorizations.map((id) => String(id)).filter(Boolean)
+    : auth.authorization != null && String(auth.authorization) !== ''
+      ? [String(auth.authorization)]
+      : [];
+
+  if (klpIds.length === 0) {
     return res.status(401).json({ message: 'Authorization kelompok tidak ditemukan' });
   }
 
   const menu_klp_list = await getCollection('menu_klp_list');
   const results = await menu_klp_list.aggregate([
-    
     {
       $match: {
         $expr: {
-          $eq: [{ $toString: '$menu_klp_id' }, klpIdStr]
+          $in: [{ $toString: '$menu_klp_id' }, klpIds]
         }
+      }
+    },
+    {
+      $group: {
+        _id: '$menu_id',
+        menu_id: { $first: '$menu_id' },
+        menu_klp_id: { $first: '$menu_klp_id' },
+        readx: { $max: '$readx' },
+        updatex: { $max: '$updatex' },
+        deletex: { $max: '$deletex' },
+        addx: { $max: '$addx' }
       }
     },
     {
@@ -181,8 +204,7 @@ async function sideMenuMidleware(req, res, next){
         updatex: 1,
         deletex: 1,
         addx: 1,
-        // ... field lain dari menu_klp_list
-        route: '$menu_info.route'  // ambil hanya field 'route' dari join
+        route: '$menu_info.route'
       }
     }
   ]).toArray();

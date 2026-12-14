@@ -259,6 +259,23 @@ router.post('/removeData', async (req, res, next) => {
     if (levelAkses.deletex == 1) { 
         
         const menu_klp = await getCollection('menu_klp');
+        const targetKlp = await menu_klp.findOne({ id: data.id });
+        if (targetKlp && (targetKlp.tipe === 'ASN' || targetKlp.kode_role === 'SUPER_ADMIN')) {
+            return res.status(403).json({
+                message: 'Kelompok sistem (ASN / Administrator) tidak dapat dihapus.'
+            });
+        }
+
+        const lbAksesCol = await getCollection('lb_akses');
+        const usedByAsn = await lbAksesCol.countDocuments({
+            $or: [{ menu_klp_id: String(data.id) }, { menu_klp_ids: String(data.id) }]
+        });
+        if (usedByAsn > 0) {
+            return res.status(409).json({
+                message: 'Kelompok masih digunakan oleh data Akses ASN dan tidak dapat dihapus.'
+            });
+        }
+
         const menu_klp_list = await getCollection('menu_klp_list');
     
         const resultKlp = await menu_klp.deleteOne({ id: data.id });
@@ -331,9 +348,14 @@ router.post('/autocomplete', async (req, res, next) => {
 
 
 router.post('/listSidebar', async(req, res, next) =>{
-    const klpId = req.user?.auth?.authorization;
-    const klpIdStr = String(klpId ?? '');
-    if (!klpIdStr) {
+    const auth = req.user?.auth || {};
+    const klpIds = Array.isArray(auth.authorizations) && auth.authorizations.length > 0
+        ? auth.authorizations.map(String).filter(Boolean)
+        : auth.authorization != null && String(auth.authorization) !== ''
+            ? [String(auth.authorization)]
+            : [];
+
+    if (klpIds.length === 0) {
         return res.status(401).json({ message: 'Authorization kelompok tidak ditemukan' });
     }
 
@@ -343,37 +365,30 @@ router.post('/listSidebar', async(req, res, next) =>{
     {
         $lookup: {
         from: 'menu_klp_list',
-        let: { menuId: '$id', klpIdStr },
+        let: { menuId: '$id', klpIds },
         pipeline: [
             {
             $match: {
                 $expr: {
                 $and: [
                     { $eq: ['$menu_id', '$$menuId'] },
-                    { $eq: [{ $toString: '$menu_klp_id' }, '$$klpIdStr'] }
+                    { $in: [{ $toString: '$menu_klp_id' }, '$$klpIds'] }
                 ]
                 }
             }
-            },
-            { $limit: 1 } // ambil satu saja karena LEFT JOIN
+            }
         ],
         as: 'menu_klp_data'
         }
     },
     {
-        $unwind: {
-        path: '$menu_klp_data',
-        preserveNullAndEmptyArrays: true // ini yang bikin LEFT JOIN
-        }
-    },
-    {
         $addFields: {
-            menu_klp_id: '$menu_klp_data.menu_klp_id',
-            menu_klp_list_id: '$menu_klp_data.id',
-            readx: { $ifNull: ['$menu_klp_data.readx', false] },
-            updatex: { $ifNull: ['$menu_klp_data.updatex', false] },
-            deletex: { $ifNull: ['$menu_klp_data.deletex', false] },
-            addx: { $ifNull: ['$menu_klp_data.addx', false] }
+            menu_klp_id: { $arrayElemAt: ['$menu_klp_data.menu_klp_id', 0] },
+            menu_klp_list_id: { $arrayElemAt: ['$menu_klp_data.id', 0] },
+            readx: { $max: '$menu_klp_data.readx' },
+            updatex: { $max: '$menu_klp_data.updatex' },
+            deletex: { $max: '$menu_klp_data.deletex' },
+            addx: { $max: '$menu_klp_data.addx' }
         }
     },
     {

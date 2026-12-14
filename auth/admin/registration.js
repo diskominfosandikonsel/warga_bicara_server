@@ -65,6 +65,12 @@ router.post('/signup', async (req, res, next) => {
             if (!existingUser) {
             console.log("ayo Insert");
 
+            const klpCol = await getCollection('menu_klp');
+            const targetKlp = await klpCol.findOne({ id: String(req.body.authorization || '') });
+            if (targetKlp && targetKlp.tipe === 'ASN') {
+                return res.status(400).json({ message: 'Kelompok bertipe ASN tidak dapat dipilih di Registrasi. Gunakan menu Akses ASN.' });
+            }
+
             bcrypt.hash(req.body.password.trim(), 12).then(async hashedPassword =>  {
 
                 var form = {
@@ -235,6 +241,12 @@ router.post('/editData', async (req, res, next) => {
         const emails = await cekDataemail(req.body.id, req.body.email);
     if (emails.success === true) {
         try {
+            const klpCol = await getCollection('menu_klp');
+            const targetKlp = await klpCol.findOne({ id: String(req.body.authorization || '') });
+            if (targetKlp && targetKlp.tipe === 'ASN') {
+                return res.status(400).json({ message: 'Kelompok bertipe ASN tidak dapat dipilih di Registrasi. Gunakan menu Akses ASN.' });
+            }
+
             const colUsers = await getCollection('users');
             const result = await colUsers.updateOne({ id: req.body.id }, { $set: {
 

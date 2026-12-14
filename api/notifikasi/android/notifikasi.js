@@ -120,9 +120,10 @@ router.post('/saveFcmToken', async (req, res) => {
       return res.status(401).json({ success: false, message: 'User belum terautentikasi' });
     }
 
-    const users = await getCollection('users');
+    const isEgov = req.user?.auth?.source === 'EGOV';
+    const targetCol = await getCollection(isEgov ? 'lb_akses' : 'users');
     const numUserId = Number(user_id);
-    const updateRes = await users.updateOne(
+    const updateRes = await targetCol.updateOne(
       {
         $or: [
           { id: user_id },

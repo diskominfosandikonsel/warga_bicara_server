@@ -13,6 +13,7 @@ const { connectRedis, redisClient } = require('../../library/redist/redist');
 
 const { kirimEmail } = require('../../library/nodemailer/sendResetpass');
 const { xrespondError422 } = require('../../library/utilitas/errorHandler');
+const { tryEgovLogin } = require('../admin/egovLogin');
 
 const Cryptr = require('cryptr');
 const cryptr = new Cryptr(process.env.KEYRESETPASS);
@@ -149,6 +150,11 @@ router.post('/login', async (req, res, next) => {
   const request = {
         username: await decrypt(req.body.username, global.SecretKey),
         password: await decrypt(req.body.password, global.SecretKey),
+  }
+
+  // Cek login ASN via E-Gov lebih dulu sebelum validasi Joi masyarakat
+  if (await tryEgovLogin(req, res, request, { expiresInSeconds: 3 * 24 * 60 * 60, channel: 'MOBILE' })) {
+    return;
   }
 
   const { error, value } = schema.validate(request);
