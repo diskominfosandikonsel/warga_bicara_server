@@ -74,14 +74,8 @@ function canViewAllLogbook(req, superAdminFlag) {
 function getRoleQueryFilter(req, superAdminFlag) {
   if (superAdminFlag) return {};
   const roles = getUserRoles(req);
-  if (roles.includes('LB_UKI') || roles.includes('LB_KEPALA_UKPBJ')) return {};
-  if (roles.includes('LB_INSPEKTORAT')) {
-    return {
-      $or: [
-        { risiko: 'TINGGI' },
-        { status: { $in: ['DITERUSKAN_UPG', 'DITERIMA_UPG'] } },
-      ],
-    };
+  if (roles.includes('LB_UKI') || roles.includes('LB_KEPALA_UKPBJ') || roles.includes('LB_INSPEKTORAT')) {
+    return {};
   }
   return { 'pelapor.nip': req.user?.profile?.nip };
 }
@@ -233,7 +227,7 @@ router.post(
       });
 
       notifyLogbook({
-        targetRoles: ['LB_UKI'],
+        targetRoles: ['LB_UKI', 'LB_INSPEKTORAT'],
         excludeUserId: req.user?.id,
         doc,
         title: `Laporan Logbook Baru (${kodeLogbook})`,
@@ -740,6 +734,11 @@ router.post(
       const doc = await col.findOne({ id });
       if (!doc) {
         return res.status(404).json({ message: 'Entri Logbook tidak ditemukan.' });
+      }
+      if (doc.status !== 'DITERUSKAN_UPG' && doc.risiko !== 'TINGGI') {
+        return res.status(403).json({
+          message: 'Inspektorat hanya dapat menindaklanjuti entri berstatus DITERUSKAN_UPG atau berisiko TINGGI.',
+        });
       }
 
       const now = new Date();
