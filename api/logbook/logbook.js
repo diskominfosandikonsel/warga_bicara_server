@@ -7,6 +7,7 @@ const { getCollection } = require('../../db/mongodb/controller');
 const { requireLogbookRole, isSuperAdmin } = require('../../auth/logbookMiddleware');
 const { writeAudit } = require('../../library/logbook/auditLog');
 const { notifyLogbook } = require('../../library/logbook/logbookNotif');
+const { encryptAtRest, decryptLogbookDoc } = require('../../library/logbook/cryptoAtRest');
 
 const router = express.Router();
 
@@ -176,10 +177,10 @@ router.post(
         selisih_jam_lapor: Math.max(0, Math.round((diffMs / (60 * 60 * 1000)) * 10) / 10),
         kanal_komunikasi: kanalKomunikasi,
         kategori_pihak: kategoriPihak,
-        nama_pihak: namaPihak || null,
+        nama_pihak: namaPihak ? encryptAtRest(namaPihak) : null,
         jenis_permintaan: jenisPermintaan,
         nama_paket: namaPaket || null,
-        kronologi,
+        kronologi: encryptAtRest(kronologi),
         respon_pelapor: responPelapor,
         lampiran,
         status: 'DIAJUKAN',
@@ -236,7 +237,7 @@ router.post(
 
       return res.status(201).json({
         message: 'Laporan Logbook berhasil diajukan.',
-        data: doc,
+        data: decryptLogbookDoc(doc),
       });
     } catch (err) {
       console.error('❌ [LOGBOOK /create] Error:', err.message);
@@ -259,27 +260,43 @@ router.post(
       if (status) {
         filterQuery.status = status;
       }
-      if (search) {
-        const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-        filterQuery.$or = [
-          { kode_logbook: regex },
-          { nama_paket: regex },
-          { kronologi: regex },
-          { kanal_komunikasi: regex },
-          { 'pelapor.nama_lengkap': regex },
-        ];
-      }
 
       const page = Math.max(1, Number(req.body?.page) || 1);
       const limit = Math.min(50, Math.max(1, Number(req.body?.limit) || 20));
       const skip = (page - 1) * limit;
 
       const col = await getCollection('lb_logbook');
-      const [rows, total, allForSummary] = await Promise.all([
-        col.find(filterQuery).sort({ created_at: -1 }).skip(skip).limit(limit).toArray(),
-        col.countDocuments(filterQuery),
-        col.find(baseQuery, { projection: { status: 1, sla_safe_harbor: 1 } }).toArray(),
-      ]);
+      let rows = [];
+      let total = 0;
+
+      if (search) {
+        const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        const candidates = await col.find(filterQuery).sort({ created_at: -1 }).toArray();
+        const filtered = candidates
+          .map(decryptLogbookDoc)
+          .filter(
+            (r) =>
+              regex.test(r.kode_logbook || '') ||
+              regex.test(r.nama_paket || '') ||
+              regex.test(r.kronologi || '') ||
+              regex.test(r.nama_pihak || '') ||
+              regex.test(r.kanal_komunikasi || '') ||
+              regex.test(r.pelapor?.nama_lengkap || '')
+          );
+        total = filtered.length;
+        rows = filtered.slice(skip, skip + limit);
+      } else {
+        const [rawRows, count] = await Promise.all([
+          col.find(filterQuery).sort({ created_at: -1 }).skip(skip).limit(limit).toArray(),
+          col.countDocuments(filterQuery),
+        ]);
+        rows = rawRows.map(decryptLogbookDoc);
+        total = count;
+      }
+
+      const allForSummary = await col
+        .find(baseQuery, { projection: { status: 1, sla_safe_harbor: 1 } })
+        .toArray();
 
       const summary = {
         total: allForSummary.length,
@@ -334,7 +351,7 @@ router.post(
         payload: { kode_logbook: doc.kode_logbook },
       });
 
-      return res.json({ data: doc });
+      return res.json({ data: decryptLogbookDoc(doc) });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal mengambil detail Logbook', error: err.message });
     }
@@ -377,7 +394,7 @@ router.post(
         id: uniqid(),
         oleh_nip: profile.nip || null,
         oleh_nama: profile.nama || profile.username || '-',
-        keterangan,
+        keterangan: encryptAtRest(keterangan),
         lampiran: newFiles,
         waktu: now,
       };
@@ -424,7 +441,7 @@ router.post(
 
       return res.json({
         message: 'Keterangan tambahan berhasil disimpan.',
-        data: updated,
+        data: decryptLogbookDoc(updated),
       });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal menambahkan keterangan', error: err.message });
@@ -528,7 +545,7 @@ router.post(
         body: catatan,
       });
 
-      return res.json({ message: 'Permintaan klarifikasi berhasil dikirim ke Pelapor.', data: updated });
+      return res.json({ message: 'Permintaan klarifikasi berhasil dikirim ke Pelapor.', data: decryptLogbookDoc(updated) });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal meminta klarifikasi', error: err.message });
     }
@@ -628,7 +645,7 @@ router.post(
         body: `Risiko ${risiko} • Status: ${nextStatus}`,
       });
 
-      return res.json({ message: 'Verifikasi UKI berhasil disimpan.', data: updated });
+      return res.json({ message: 'Verifikasi UKI berhasil disimpan.', data: decryptLogbookDoc(updated) });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal menyimpan verifikasi UKI', error: err.message });
     }
@@ -712,7 +729,7 @@ router.post(
         body: `Keputusan: ${keputusan} • Status: ${nextStatus}`,
       });
 
-      return res.json({ message: 'Keputusan Kepala UKPBJ berhasil disimpan.', data: updated });
+      return res.json({ message: 'Keputusan Kepala UKPBJ berhasil disimpan.', data: decryptLogbookDoc(updated) });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal menyimpan keputusan Kepala UKPBJ', error: err.message });
     }
@@ -789,7 +806,7 @@ router.post(
         body: catatanUpg,
       });
 
-      return res.json({ message: 'Konfirmasi penerimaan UPG/Inspektorat berhasil disimpan.', data: updated });
+      return res.json({ message: 'Konfirmasi penerimaan UPG/Inspektorat berhasil disimpan.', data: decryptLogbookDoc(updated) });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal menyimpan konfirmasi Inspektorat', error: err.message });
     }
@@ -864,7 +881,7 @@ router.post(
         body: catatanSelesai,
       });
 
-      return res.json({ message: 'Laporan Logbook berhasil ditandai SELESAI.', data: updated });
+      return res.json({ message: 'Laporan Logbook berhasil ditandai SELESAI.', data: decryptLogbookDoc(updated) });
     } catch (err) {
       return res.status(500).json({ message: 'Gagal menandai selesai', error: err.message });
     }
@@ -909,9 +926,17 @@ router.post(
 
       await col.deleteOne({ _id: doc._id });
 
-      // Hapus seluruh data terkait id logbook di koleksi lain
-      const auditCol = await getCollection('lb_audit_log');
-      await auditCol.deleteMany({ resource: 'LOGBOOK', resource_id: doc.id });
+      // Immutable Audit Trail: riwayat lb_audit_log TIDAK dihapus, melainkan dicatat aksi penghapusannya
+      const profile = req.user?.profile || {};
+      await writeAudit({
+        user_id: req.user?.id || null,
+        nip: profile.nip || null,
+        action: 'LOGBOOK_DELETE',
+        resource: 'LOGBOOK',
+        resource_id: doc.id,
+        req,
+        payload: { kode_logbook: doc.kode_logbook, deleted_files: deletedFiles },
+      });
 
       try {
         const notifCol = await getCollection('notifikasi');
@@ -986,8 +1011,9 @@ router.post(
           (r.status === 'DITERUSKAN_KEPALA' && ageHours > 72);
         if (isSlaTerlambat) slaTerlambatProses += 1;
 
+        const plain = decryptLogbookDoc(r);
         return {
-          ...r,
+          ...plain,
           sla_terlambat_proses: isSlaTerlambat,
         };
       });
